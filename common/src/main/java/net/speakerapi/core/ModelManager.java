@@ -153,6 +153,39 @@ public final class ModelManager {
         return new ArrayList<>(REGISTRY.keySet());
     }
 
+    // ===== 客户端进度条（Bossbar）上报 =====
+    //
+    // 下载跑在 TtsEngine 的单线程 executor 上（不是渲染线程），这里只做「投递」：
+    // 由 Platform 实现自行切回客户端主线程再改 HUD。UI 出任何问题都不能影响下载本身，
+    // 因此全部吞掉异常 —— 进度本来也同时写进了日志。
+
+    /** 下载阶段在整条进度条上占用的比例（剩下留给解压）。 */
+    private static final float DOWNLOAD_SPAN = 0.9f;
+
+    private static void reportProgress(String modelId, String phase, float progress) {
+        Platform p = Core.platform();
+        if (p == null) {
+            return;
+        }
+        try {
+            p.showDownloadProgress(modelId, phase, progress);
+        } catch (Throwable ignored) {
+            // 进度条是锦上添花, 失败不影响下载流程
+        }
+    }
+
+    private static void clearProgress() {
+        Platform p = Core.platform();
+        if (p == null) {
+            return;
+        }
+        try {
+            p.clearDownloadProgress();
+        } catch (Throwable ignored) {
+            // 同上
+        }
+    }
+
     /**
      * Make sure a model is available. If missing and auto-download is allowed,
      * stream the trusted release archive (tar.bz2), verify the required files,
@@ -179,6 +212,7 @@ public final class ModelManager {
             return false;
         }
         RegistryEntry e = REGISTRY.get(modelId);
+        reportProgress(modelId, "准备中…", 0.0f);
         try {
             Files.createDirectories(modelsDir());
             Files.createDirectories(cacheDir());
@@ -190,13 +224,15 @@ public final class ModelManager {
                 LOG.info("[SpeakerAPI] 命中本地缓存归档 ({} MB), 跳过下载: {}",
                         String.format("%.1f", Files.size(archive) / (1024.0 * 1024.0)),
                         archive.getFileName());
+                reportProgress(modelId, "命中本地缓存, 准备解压", DOWNLOAD_SPAN);
             } else {
                 LOG.info("[SpeakerAPI] 模型 '{}' [{}] 本地缺失, 开始下载 (一次性 ~334MB): {}",
                         modelId, e.license, e.downloadUrl);
-                downloadWithFallback(e.downloadUrl, archive);
+                downloadWithFallback(modelId, e.downloadUrl, archive);
             }
 
             // 解压 (缓存损坏时删掉重下一次)。
+            reportProgress(modelId, "解压中…", 0.95f);
             try {
                 LOG.info("[SpeakerAPI] 开始解压到 {}", info.dir);
                 extractTarBz2(archive, info.dir);
@@ -204,7 +240,9 @@ public final class ModelManager {
                 if (reusedCache) {
                     LOG.error("[SpeakerAPI] 缓存归档解压失败, 删除并重新下载: {}", extractEx.getMessage());
                     Files.deleteIfExists(archive);
-                    downloadWithFallback(e.downloadUrl, archive);
+                    reportProgress(modelId, "缓存损坏, 重新下载", 0.0f);
+                    downloadWithFallback(modelId, e.downloadUrl, archive);
+                    reportProgress(modelId, "解压中…", 0.95f);
                     LOG.info("[SpeakerAPI] 开始解压到 {}", info.dir);
                     extractTarBz2(archive, info.dir);
                 } else {
@@ -216,13 +254,19 @@ public final class ModelManager {
             info = resolve(modelId);
             if (info != null && info.present) {
                 LOG.info("[SpeakerAPI] 模型 '{}' 就绪于 {}", modelId, info.dir);
+                reportProgress(modelId, "完成", 1.0f);
+                clearProgress();
                 return true;
             }
             LOG.error("[SpeakerAPI] 解压后缺少必需文件; 模型不可用: {}", info.dir);
+            reportProgress(modelId, "缺少必需文件", 1.0f);
+            clearProgress();
             return false;
         } catch (IOException | InterruptedException ex) {
             LOG.error("[SpeakerAPI] 模型下载/解压失败 [{}]: {}", modelId, ex.getMessage());
             ex.printStackTrace();
+            reportProgress(modelId, "失败: " + ex.getMessage(), 0.0f);
+            clearProgress();
             return false;
         }
     }
@@ -271,7 +315,7 @@ public final class ModelManager {
     }
 
     /** 依次尝试候选地址（含加速镜像），全部失败才抛出最后一个异常。 */
-    private void downloadWithFallback(String rawUrl, Path target) throws IOException, InterruptedException {
+    private void downloadWithFallback(String modelId, String rawUrl, Path target) throws IOException, InterruptedException {
         List<URI> candidates = resolveDownloadUris(rawUrl);
         IOException last = null;
         for (int i = 0; i < candidates.size(); i++) {
@@ -280,7 +324,7 @@ public final class ModelManager {
                 if (candidates.size() > 1) {
                     LOG.info("[SpeakerAPI] 尝试下载地址 {}/{}: {}", i + 1, candidates.size(), uri);
                 }
-                downloadWithProgress(uri, target);
+                downloadWithProgress(modelId, uri, target);
                 return;
             } catch (IOException ex) {
                 last = ex;
@@ -296,7 +340,7 @@ public final class ModelManager {
     }
 
     /** Stream a URL to a file with fine-grained progress logging (~每 5MB 或 30 秒). */
-    private void downloadWithProgress(URI uri, Path target) throws IOException, InterruptedException {
+    private void downloadWithProgress(String modelId, URI uri, Path target) throws IOException, InterruptedException {
         Path part = target.resolveSibling(target.getFileName() + ".part");
         HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -316,6 +360,7 @@ public final class ModelManager {
         } else {
             LOG.info("[SpeakerAPI] 归档大小: 未知 (服务器未返回 Content-Length), 仅显示已下载量");
         }
+        reportProgress(modelId, "开始下载", 0.0f);
         final AtomicLong done = new AtomicLong(0L);
         long lastLog = 0L;
         long startWall = System.currentTimeMillis();
@@ -347,6 +392,14 @@ public final class ModelManager {
                     } else {
                         LOG.info("[SpeakerAPI] 已下载 {} MB ({} MB/s)",
                                 String.format("%.1f", mb), String.format("%.1f", speed));
+                    }
+                    // 客户端 Bossbar: 下载量映射到 0~DOWNLOAD_SPAN, 剩余部分留给解压阶段。
+                    if (total > 0) {
+                        reportProgress(modelId,
+                                String.format("下载中 %.1f / %.1f MB", mb, total / (1024.0 * 1024.0)),
+                                DOWNLOAD_SPAN * (float) (d / (double) total));
+                    } else {
+                        reportProgress(modelId, String.format("已下载 %.1f MB", mb), -1f);
                     }
                     // 慢速时给一次可操作的提示（只提示一次, 避免刷屏）。
                     if (!slowHinted[0] && !finished && elapsedSec >= 20L && speed < 0.3) {

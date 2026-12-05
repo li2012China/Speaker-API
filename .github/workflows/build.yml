@@ -1,0 +1,56 @@
+name: Build & verify release jars
+
+# Reproducible, transparent build for Modrinth source-code review.
+# Every push and every release rebuilds all three jars from this repository's
+# source plus the pinned, unmodified sherpa-onnx jars in libs/.
+# The uploaded artifacts can be hash-compared with the files on Modrinth.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # win-x64 so nativeClassifier resolves to "win-x64", matching the
+    # sherpa-onnx-native-lib-win-x64.jar that is committed under libs/.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17 and 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+
+      - name: Build all versions
+        shell: bash
+        run: ./gradlew build -x test --no-daemon --stacktrace
+
+      - name: Show artifact checksums
+        shell: bash
+        run: |
+          echo "### SHA-256 of built jars" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum \
+            v1912-forge/build/libs/*.jar \
+            v1201-forge/build/libs/*.jar \
+            v2111-neoforge/build/libs/*.jar >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload built jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: speakerapi-jars
+          path: |
+            v1912-forge/build/libs/*.jar
+            v1201-forge/build/libs/*.jar
+            v2111-neoforge/build/libs/*.jar
+          if-no-files-found: error

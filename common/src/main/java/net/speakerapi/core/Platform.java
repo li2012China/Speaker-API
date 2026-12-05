@@ -43,4 +43,19 @@ public interface Platform {
      * 找到真正的系统 TTS 句柄 —— 这样在生产环境的 reobf 映射下依然有效。
      */
     Object narratorHolder();
+
+    /**
+     * 客户端模型下载进度条（Bossbar）。
+     *
+     * <p>只在客户端有 HUD 时才有意义；服务端 / 尚未进入世界时应为空操作（no-op）。
+     * 该方法可能在工作线程上被调用，实现方需自行切回客户端主线程。</p>
+     *
+     * @param modelId  正在准备的模型 id
+     * @param phase    阶段文案（含细节，例如 “下载中 12.3 / 334.0 MB”）
+     * @param progress 0.0~1.0；{@code < 0} 表示总大小未知，实现方可自行占位显示
+     */
+    void showDownloadProgress(String modelId, String phase, float progress);
+
+    /** 关闭下载进度条（实现方通常会留一小段时间展示终态再移除）。 */
+    void clearDownloadProgress();
 }

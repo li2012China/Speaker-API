@@ -84,6 +84,18 @@ final class McPlatform implements Platform {
         return Minecraft.getInstance();
     }
 
+    // ===== 客户端下载进度条（Bossbar）=====
+
+    @Override
+    public void showDownloadProgress(String modelId, String phase, float progress) {
+        DownloadBossBar.show(modelId, phase, progress);
+    }
+
+    @Override
+    public void clearDownloadProgress() {
+        DownloadBossBar.hide();
+    }
+
     // ===== core SoundCategory <-> MC SoundSource =====
 
     /** core 分类 -> MC 声音分类。注意枚举名差异：BLOCKS / PLAYERS。 */

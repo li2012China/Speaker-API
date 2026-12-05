@@ -2,9 +2,12 @@ package net.speakerapi;
 
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
@@ -39,6 +42,10 @@ public final class SpeakerApiMod {
 
     public static final String MOD_ID = "speakerapi";
     private static final Logger LOG = LogManager.getLogger(MOD_ID);
+
+    /** 模型 id 的 Tab 补全候选（model / download 子命令共用）。 */
+    private static final SuggestionProvider<CommandSourceStack> MODEL_IDS =
+            (ctx, builder) -> SharedSuggestionProvider.suggest(SpeakerAPI.knownModelIds(), builder);
 
     public SpeakerApiMod(IEventBus modBus) {
         // 1) 注入平台实现（之后 gameDir 可由 Core.platform().gameDir() 取得）
@@ -171,7 +178,7 @@ public final class SpeakerApiMod {
                             return 1;
                         }))
                         .then(Commands.literal("model").then(
-                                Commands.argument("id", StringArgumentType.string()).executes(ctx -> {
+                                Commands.argument("id", StringArgumentType.string()).suggests(MODEL_IDS).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id").trim();
                                     if (!SpeakerAPI.isKnownModel(id)) {
                                         ctx.getSource().sendSystemMessage(Component.literal(
@@ -197,7 +204,7 @@ public final class SpeakerApiMod {
                                 })
                         ))
                         .then(Commands.literal("download").then(
-                                Commands.argument("id", StringArgumentType.string()).executes(ctx -> {
+                                Commands.argument("id", StringArgumentType.string()).suggests(MODEL_IDS).executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id").trim();
                                     if (!SpeakerAPI.isKnownModel(id)) {
                                         ctx.getSource().sendSystemMessage(Component.literal(
